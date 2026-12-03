@@ -8,6 +8,8 @@ type CartState = {
   items: CartItem[];
   add: (product: Product, color: string, quantity?: number) => void;
   changeQuantity: (id: string, color: string, amount: number) => void;
+  replace: (items: CartItem[]) => void;
+  replace: (items: CartItem[]) => void;
   clear: () => void;
 };
 
@@ -22,5 +24,7 @@ export const useCartStore = create<CartState>((set) => ({
   changeQuantity: (id, color, amount) => set(state => ({ items: state.items
     .map(item => item.product.id === id && item.color === color ? { ...item, quantity: item.quantity + amount } : item)
     .filter(item => item.quantity > 0) })),
+  replace: items => set({ items }),
+  replace: items => set({ items }),
   clear: () => set({ items: [] }),
 }));

@@ -41,11 +41,12 @@ export async function POST(request: Request) {
     if (!settings.enabled || !secrets.mp_access_token || !settings.mp_public_key) return NextResponse.json({ error: "O pagamento ainda não está configurado pela loja." }, { status: 503 });
     if ((values.method === "pix" && !settings.pix_enabled) || (values.method === "card" && !settings.card_enabled)) return NextResponse.json({ error: "Essa forma de pagamento está temporariamente indisponível." }, { status: 400 });
     if (!settings.shipping_enabled) return NextResponse.json({ error: "A cotação de frete está temporariamente indisponível." }, { status: 503 });
+    const signedInCustomer = await getVerifiedCustomer();
+    const customerId = signedInCustomer?.user.email?.toLowerCase() === values.email.toLowerCase() ? signedInCustomer.user.id : null;
     let mercadopagoCustomerId: string | undefined;
     if (values.saved_card) {
-      const customer = await getVerifiedCustomer();
-      if (!customer || customer.user.email?.toLowerCase() !== values.email.toLowerCase()) return NextResponse.json({ error: "Entre na conta verificada usada para salvar este cartão." }, { status: 401 });
-      const { data: paymentProfile, error: paymentProfileError } = await supabase.from("customer_payment_profiles").select("mercadopago_customer_id").eq("user_id", customer.user.id).maybeSingle();
+      if (!signedInCustomer || signedInCustomer.user.email?.toLowerCase() !== values.email.toLowerCase()) return NextResponse.json({ error: "Entre na conta verificada usada para salvar este cartão." }, { status: 401 });
+      const { data: paymentProfile, error: paymentProfileError } = await supabase.from("customer_payment_profiles").select("mercadopago_customer_id").eq("user_id", signedInCustomer.user.id).maybeSingle();
       if (paymentProfileError || !paymentProfile) return NextResponse.json({ error: "Não foi possível validar o cartão salvo nesta conta." }, { status: 403 });
       mercadopagoCustomerId = paymentProfile.mercadopago_customer_id;
     }
@@ -63,7 +64,7 @@ export async function POST(request: Request) {
     if (total <= 0) return NextResponse.json({ error: "O total do pedido precisa ser maior que zero." }, { status: 400 });
     const idempotency = randomUUID();
     const { data: order, error: orderError } = await supabase.from("orders").insert({
-      customer_email: values.email, subtotal_cents: subtotal, shipping_cents: quote.shipping_cents, pix_discount_cents: discount, total_cents: total,
+      customer_id: customerId, customer_email: values.email, subtotal_cents: subtotal, shipping_cents: quote.shipping_cents, pix_discount_cents: discount, total_cents: total,
       payment_status: "pending", fulfillment_status: "unfulfilled", payment_method: values.method, shipping_service_id: quote.service_id,
       shipping_service_name: quote.service_name, shipping_eta_days: quote.eta_days, shipping_destination_cep: cep,
       shipping_address: { name: values.name, phone: values.phone ?? "", ...values.address, postal_code: cep }, idempotency_key: idempotency,

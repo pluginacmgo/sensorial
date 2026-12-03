@@ -11,6 +11,7 @@ type CheckoutConfig = { publicKey: string; environment: "test" | "production"; c
 type Quote = { id: string; service_id: string; name: string; price_cents: number; eta_days: number | null };
 type Installment = { installments: number; installment_amount: number; total_amount: number; recommended_message?: string; labels?: string[] };
 type SavedCard = { id: string; last_four_digits: string; first_six_digits: string; payment_method: { id: string; name: string }; cardholder_name: string; security_code_length: number };
+type SavedAddress = { id: string; label: string; is_default: boolean; name: string; phone: string; cep: string; street: string; number: string; complement: string; neighborhood: string; city: string; state: string };
 type MPField = { mount: (element: string) => void; unmount: () => void; on: (event: string, callback: (data: { bin?: string }) => void) => void };
 type MPClient = { fields: { create: (name: string, options?: object) => MPField; createCardToken: (data: object) => Promise<{ id: string }> }; getPaymentMethods: (data: { bin: string }) => Promise<{ results?: Array<{ id: string; type_id?: string }> }>; getInstallments: (data: { amount: string; bin: string; paymentTypeId: string }) => Promise<Array<{ payer_costs?: Installment[] }>> };
 declare global { interface Window { MercadoPago?: new (key: string, options?: object) => MPClient; MP_DEVICE_SESSION_ID?: string } }
@@ -34,6 +35,7 @@ export function CheckoutFlow() {
   const [installments, setInstallments] = useState<Installment[]>([]); const [selectedInstallment, setSelectedInstallment] = useState(1);
   const [paymentMethodId, setPaymentMethodId] = useState(""); const [bin, setBin] = useState("");
   const [accountEmail, setAccountEmail] = useState(""); const [savedCards, setSavedCards] = useState<SavedCard[]>([]); const [selectedSavedCardId, setSelectedSavedCardId] = useState("");
+  const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>([]);
   const [saveCardConsent, setSaveCardConsent] = useState(false); const [savedCardsLoading, setSavedCardsLoading] = useState(false);
   const [profileSaveStatus, setProfileSaveStatus] = useState<"idle" | "saving" | "saved" | "error">("idle"); const [customerProfileReady, setCustomerProfileReady] = useState(false);
   const [cepLookupStatus, setCepLookupStatus] = useState("");
@@ -103,6 +105,21 @@ export function CheckoutFlow() {
           setProfileSaveStatus("idle"); setCustomerProfileReady(true);
         } else { setProfileSaveStatus("error"); }
       } catch { setProfileSaveStatus("error"); }
+      try {
+        const response = await fetch("/api/customer/addresses", { cache: "no-store" });
+        if (response.ok) {
+          const { addresses } = await response.json();
+          const list = (Array.isArray(addresses) ? addresses : []) as SavedAddress[];
+          setSavedAddresses(list);
+          const preferred = list.find(address => address.is_default);
+          if (preferred) setCustomer(current => ({
+            ...current,
+            name: current.name || preferred.name, phone: current.phone || preferred.phone, cep: current.cep || preferred.cep,
+            street: current.street || preferred.street, number: current.number || preferred.number, complement: current.complement || preferred.complement,
+            neighborhood: current.neighborhood || preferred.neighborhood, city: current.city || preferred.city, state: current.state || preferred.state,
+          }));
+        }
+      } catch { /* endereços salvos são opcionais ao checkout */ }
     }
     void supabase.auth.getUser().then(({ data }) => updateAccount(data.user?.email)).catch(() => {});
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => { void updateAccount(session?.user.email); });
@@ -265,6 +282,7 @@ export function CheckoutFlow() {
           <StepHeading number="01" title="Entrega e contato" description="Informe o CEP para consultar as opções de frete."/>
           {accountEmail && <p className={`mt-3 text-[11px] ${profileSaveStatus === "error" ? "text-[#a74438]" : "text-[#817a8d]"}`}>{profileSaveStatus === "saving" ? "Salvando seus dados de checkout nesta conta…" : profileSaveStatus === "saved" ? "Dados do checkout salvos com criptografia na sua conta." : profileSaveStatus === "error" ? "Não foi possível salvar seus dados da conta. O rascunho desta sessão continua disponível." : "Dados de checkout vinculados à sua conta."}</p>}
           {configError && <Notice tone="error">{configError}</Notice>}
+          {savedAddresses.length > 0 && <label className="mt-5 block text-xs font-semibold">Usar um endereço salvo<select value="" onChange={event => { const address = savedAddresses.find(item => item.id === event.target.value); if (address) setCustomer(current => ({ ...current, name: address.name, phone: address.phone, cep: maskCep(address.cep), street: address.street, number: address.number, complement: address.complement, neighborhood: address.neighborhood, city: address.city, state: address.state })); }} className={field}><option value="">Endereço atual</option>{savedAddresses.map(address => <option key={address.id} value={address.id}>{address.label} · {address.street}, {address.number} · {address.city}</option>)}</select></label>}
           <form onSubmit={requestQuotes} className="mt-6 grid gap-4 sm:grid-cols-2">
             <label className="text-xs font-semibold sm:col-span-2">Nome completo<input required minLength={2} autoComplete="name" value={customer.name} onChange={change(setCustomer, customer, "name")} className={field}/></label>
             <label className="text-xs font-semibold">E-mail<input required type="email" autoComplete="email" value={customer.email} onChange={change(setCustomer, customer, "email")} className={field}/></label>

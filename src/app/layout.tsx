@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "@fontsource-variable/rubik";
 import "./globals.css";
+import { CustomerSync } from "@/components/customer-sync";
 
 export const metadata: Metadata = {
   title: "Sensorial — objetos para sentir",
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="pt-BR"><body suppressHydrationWarning>{children}</body></html>;
+  return <html lang="pt-BR"><body suppressHydrationWarning><CustomerSync/>{children}</body></html>;
 }
