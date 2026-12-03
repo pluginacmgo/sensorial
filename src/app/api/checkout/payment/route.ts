@@ -16,6 +16,10 @@ const schema = z.object({
 });
 
 function decimal(cents: number) { return (cents / 100).toFixed(2); }
+function formatPostalCode(value: string) { const digits = value.replace(/\D/g, ""); return digits.length === 8 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits; }
+function mercadoPagoAddress(address: z.infer<typeof addressSchema>) {
+  return { zip_code: formatPostalCode(address.postal_code), street_name: address.street, street_number: address.number, neighborhood: address.neighborhood, city: address.city, state: address.state.toUpperCase(), complement: address.complement };
+}
 function paymentStatus(status: unknown) {
   if (status === "processed") return "paid";
   if (status === "rejected") return "failed";
@@ -40,6 +44,8 @@ export async function POST(request: Request) {
   const billingAddress = values.billing_address ?? values.address;
   const billingCep = billingAddress.postal_code.replace(/\D/g, "");
   if (!validCpf(cpf) || cep.length !== 8 || billingCep.length !== 8) return NextResponse.json({ error: "Confira o CPF e os CEPs de entrega e cobrança informados." }, { status: 400 });
+  const phoneDigits = values.phone?.replace(/\D/g, "") ?? "";
+  if (phoneDigits && phoneDigits.length !== 10 && phoneDigits.length !== 11) return NextResponse.json({ error: "Confira o telefone com DDD informado." }, { status: 400 });
   if (values.method === "card" && (!values.card_token || !values.payment_method_id || !values.installments)) return NextResponse.json({ error: "Informe os dados do cartão no formulário seguro." }, { status: 400 });
 
   try {
@@ -91,12 +97,13 @@ export async function POST(request: Request) {
       items: items.map(item => ({ title: `${item.name} — ${item.color_name}`, quantity: item.quantity, unit_price: decimal(item.price_cents), external_code: item.sku })),
       payer: {
         ...(mercadopagoCustomerId ? { customer_id: mercadopagoCustomerId } : {}),
-        email: values.email, first_name: values.name.split(/\s+/)[0], last_name: values.name.split(/\s+/).slice(1).join(" ") || values.name,
-        identification: { type: "CPF", number: cpf }, phone: values.phone ? { number: values.phone.replace(/\D/g, "") } : undefined,
-        address: { zip_code: billingCep, street_name: billingAddress.street, street_number: billingAddress.number, neighborhood: billingAddress.neighborhood, city: billingAddress.city, state: billingAddress.state.toUpperCase(), complement: billingAddress.complement },
+        entity_type: "individual", email: values.email, first_name: values.name.split(/\s+/)[0], last_name: values.name.split(/\s+/).slice(1).join(" ") || values.name,
+        identification: { type: "CPF", number: cpf }, phone: phoneDigits ? { area_code: phoneDigits.slice(0, 2), number: `${phoneDigits.slice(2, -4)}-${phoneDigits.slice(-4)}` } : undefined,
+        address: mercadoPagoAddress(billingAddress),
       },
+      shipment: { address: mercadoPagoAddress(values.address) },
       transactions: { payments: [{ amount, payment_method: paymentMethod }] },
-      config: { location: { state_id: `BR-${values.address.state.toUpperCase()}` }, ...(values.method === "card" && settings.three_ds_enabled ? { online: { transaction_security: { validation: "on_fraud_risk", liability_shift: "required" } } } : {}) },
+      config: { location: { state_id: `BR-${billingAddress.state.toUpperCase()}` }, ...(values.method === "card" && settings.three_ds_enabled ? { online: { transaction_security: { validation: "on_fraud_risk", liability_shift: "required" } } } : {}) },
     };
     let mpResponse: Response;
     try {
@@ -110,6 +117,24 @@ export async function POST(request: Request) {
     }
     const mpData = await mpResponse.json().catch(() => null);
     if (!mpResponse.ok || !mpData?.id) {
+      const failure = mpData && typeof mpData === "object" ? mpData as { error?: unknown; message?: unknown; cause?: unknown; causes?: unknown } : {};
+      const rawCauses = Array.isArray(failure.cause) ? failure.cause : Array.isArray(failure.causes) ? failure.causes : [];
+      const causes = rawCauses.slice(0, 5).map(cause => {
+        if (!cause || typeof cause !== "object") return null;
+        const item = cause as Record<string, unknown>;
+        const data = item.data && typeof item.data === "object" && !Array.isArray(item.data) ? item.data as Record<string, unknown> : null;
+        return {
+          code: typeof item.code === "string" || typeof item.code === "number" ? String(item.code).slice(0, 80) : undefined,
+          field: typeof item.field === "string" ? item.field.slice(0, 100) : typeof data?.path === "string" ? data.path.slice(0, 100) : undefined,
+        };
+      }).filter(Boolean);
+      console.error("[checkout.payment] Mercado Pago recusou a order", {
+        status: mpResponse.status,
+        error: typeof failure.error === "string" ? failure.error.slice(0, 100) : undefined,
+        message: typeof failure.message === "string" ? failure.message.replaceAll(values.email, "[email]").replaceAll(cpf, "[documento]").replaceAll(phoneDigits, "[telefone]").slice(0, 180) : undefined,
+        causes,
+        requestId: mpResponse.headers.get("x-request-id") ?? undefined,
+      });
       await supabase.from("orders").update({ payment_status: "failed" }).eq("id", order.id);
       await supabase.rpc("release_order_stock", { p_order_id: order.id });
       return NextResponse.json({ error: "O Mercado Pago não aceitou iniciar o pagamento. Confira os dados ou tente novamente." }, { status: 502 });
