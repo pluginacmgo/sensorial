@@ -3,6 +3,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { getTrustedItems, itemFingerprint, subtotalCents, type RequestedItem } from "@/lib/checkout/catalog";
 import { loadIntegrationSettings } from "@/lib/integrations/settings";
+import { getVerifiedCustomer } from "@/lib/supabase/customer";
 
 const schema = z.object({
   items: z.array(z.object({ slug: z.string(), quantity: z.number().int(), color: z.string().max(80).optional() })).min(1).max(50), quote_id: z.string().uuid(),
@@ -10,7 +11,7 @@ const schema = z.object({
   cpf: z.string().regex(/^[\d.\-/ ]{11,18}$/), phone: z.string().trim().max(30).optional(),
   card_token: z.string().max(500).optional(), payment_method_id: z.string().regex(/^[a-z0-9_-]{1,60}$/i).optional(), installments: z.number().int().min(1).max(12).optional(),
   address: z.object({ postal_code: z.string().max(9), street: z.string().trim().min(2).max(160), number: z.string().trim().min(1).max(30), complement: z.string().trim().max(100).optional(), neighborhood: z.string().trim().min(2).max(100), city: z.string().trim().min(2).max(100), state: z.string().trim().length(2) }),
-  device_id: z.string().max(200).optional(),
+  device_id: z.string().max(200).optional(), saved_card: z.boolean().optional(),
 });
 
 function decimal(cents: number) { return (cents / 100).toFixed(2); }
@@ -40,6 +41,14 @@ export async function POST(request: Request) {
     if (!settings.enabled || !secrets.mp_access_token || !settings.mp_public_key) return NextResponse.json({ error: "O pagamento ainda não está configurado pela loja." }, { status: 503 });
     if ((values.method === "pix" && !settings.pix_enabled) || (values.method === "card" && !settings.card_enabled)) return NextResponse.json({ error: "Essa forma de pagamento está temporariamente indisponível." }, { status: 400 });
     if (!settings.shipping_enabled) return NextResponse.json({ error: "A cotação de frete está temporariamente indisponível." }, { status: 503 });
+    let mercadopagoCustomerId: string | undefined;
+    if (values.saved_card) {
+      const customer = await getVerifiedCustomer();
+      if (!customer || customer.user.email?.toLowerCase() !== values.email.toLowerCase()) return NextResponse.json({ error: "Entre na conta verificada usada para salvar este cartão." }, { status: 401 });
+      const { data: paymentProfile, error: paymentProfileError } = await supabase.from("customer_payment_profiles").select("mercadopago_customer_id").eq("user_id", customer.user.id).maybeSingle();
+      if (paymentProfileError || !paymentProfile) return NextResponse.json({ error: "Não foi possível validar o cartão salvo nesta conta." }, { status: 403 });
+      mercadopagoCustomerId = paymentProfile.mercadopago_customer_id;
+    }
     const items = await getTrustedItems(values.items as RequestedItem[]);
     const fingerprint = itemFingerprint(items, cep);
     const { data: quote, error: quoteReadError } = await supabase.from("checkout_shipping_quotes").select("*").eq("id", values.quote_id).eq("cart_fingerprint", fingerprint).eq("destination_cep", cep).gt("expires_at", new Date().toISOString()).is("used_at", null).maybeSingle();
@@ -74,6 +83,7 @@ export async function POST(request: Request) {
       type: "online", total_amount: amount, external_reference: order.id, processing_mode: "automatic",
       items: items.map(item => ({ title: `${item.name} — ${item.color_name}`, quantity: item.quantity, unit_price: decimal(item.price_cents), external_code: item.sku })),
       payer: {
+        ...(mercadopagoCustomerId ? { customer_id: mercadopagoCustomerId } : {}),
         email: values.email, first_name: values.name.split(/\s+/)[0], last_name: values.name.split(/\s+/).slice(1).join(" ") || values.name,
         identification: { type: "CPF", number: cpf }, phone: values.phone ? { number: values.phone.replace(/\D/g, "") } : undefined,
         address: { zip_code: cep, street_name: values.address.street, street_number: values.address.number, neighborhood: values.address.neighborhood, city: values.address.city, state: values.address.state.toUpperCase(), complement: values.address.complement },

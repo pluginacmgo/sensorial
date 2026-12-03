@@ -48,3 +48,10 @@ O comando de criação usa uma chave Supabase secreta apenas localmente, via `.e
 7. Configure `CRON_SECRET` no servidor. O Cron da Vercel verifica diariamente pedidos Pix pendentes há mais de 24 horas, consulta o Mercado Pago e só cancela/libera a reserva se o provedor confirmar o cancelamento.
 
 As rotas de checkout recalculam valores pelo catálogo Supabase, reservam estoque ao criar o pedido e liberam a reserva quando a cobrança falha ou é cancelada. O cron verifica cobranças Pix pendentes e libera a reserva apenas após confirmar o cancelamento no Mercado Pago. O pagamento em produção depende de credenciais reais, domínio/webhook configurados e dados reais do catálogo.
+
+## Contas de cliente e cartões salvos
+
+1. Aplique também `202612030004_customer_saved_cards.sql` no Supabase.
+2. Em Authentication → URL Configuration do Supabase, configure a URL principal da loja e inclua os redirects `https://SEU-DOMINIO/auth/callback` e `http://localhost:3000/auth/callback` na lista permitida. O provedor de e-mail do Supabase precisa estar ativo para enviar links de acesso.
+3. Clientes podem entrar em `/conta` por link de e-mail. No checkout, uma opção explícita salva o cartão no cofre tokenizado do Mercado Pago. A Sensorial guarda apenas o vínculo do cliente com o Mercado Pago; número, validade e CVV ficam fora do banco da loja. Para pagar com cartão salvo, o Mercado Pago solicita o CVV novamente.
+4. Telefone, CPF e CEP recebem máscara; ao informar um CEP válido, rua, bairro, cidade e UF são consultados no ViaCEP e podem ser ajustados antes de calcular o frete. Em uma conta autenticada, os dados de contato e entrega também são guardados criptografados no Supabase; no checkout sem conta, o rascunho fica apenas na sessão atual do navegador. CPF e dados de cartão não entram no rascunho local.
