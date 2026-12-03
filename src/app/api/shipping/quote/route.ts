@@ -31,13 +31,23 @@ export async function POST(request: Request) {
       const rejectedFields = providerErrors && typeof providerErrors === "object" && !Array.isArray(providerErrors)
         ? Object.keys(providerErrors).filter(field => /^[a-zA-Z0-9_.]+$/.test(field)).slice(0, 6)
         : [];
+      const providerMessages: string[] = [];
+      const collectMessages = (value: unknown) => {
+        if (typeof value === "string") providerMessages.push(value);
+        else if (Array.isArray(value)) value.forEach(collectMessages);
+        else if (value && typeof value === "object") Object.values(value).forEach(collectMessages);
+      };
+      collectMessages(providerErrors);
+      const safeProviderMessage = [...new Set(providerMessages)]
+        .map(message => message.replace(/\b\d{5}-\d{3}\b|\b\d{8}\b/g, "CEP informado").replace(/\s+/g, " ").trim().slice(0, 180))
+        .filter(Boolean).slice(0, 3).join("; ");
       if (rejectedFields.length) console.error("[shipping.quote] Campos rejeitados pelo Melhor Envio", { status: quoteResponse.status, fields: rejectedFields });
       const error = quoteResponse.status === 401
         ? "O Melhor Envio recusou o token. Confira se o token e o ambiente (Sandbox/Produção) correspondem."
         : quoteResponse.status === 403
           ? "O token do Melhor Envio não tem a permissão shipping-calculate. Reconecte a conta e autorize essa permissão."
           : quoteResponse.status === 422
-            ? `O Melhor Envio recusou os dados da cotação. Confira CEPs, peso e dimensões${rejectedFields.length ? ` (campos: ${rejectedFields.join(", ")})` : ""}.`
+            ? `O Melhor Envio recusou os dados da cotação${rejectedFields.length ? ` (campos: ${rejectedFields.join(", ")})` : ""}${safeProviderMessage ? `: ${safeProviderMessage}` : ". Confira CEPs, peso e dimensões."}`
             : quoteResponse.status === 429
               ? "O Melhor Envio limitou temporariamente as cotações. Aguarde um pouco e tente novamente."
               : "O Melhor Envio está temporariamente indisponível para cotação.";
