@@ -21,6 +21,26 @@ function extractRates(value: unknown, depth = 0): unknown[] | null {
   return null;
 }
 
+function textField(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const name = (value as Record<string, unknown>).name;
+    if (typeof name === "string" && name.trim()) return name.trim();
+  }
+  return null;
+}
+
+function customerServiceName(rate: Record<string, unknown>) {
+  const carrier = textField(rate.company) ?? textField(rate.carrier);
+  const rawService = textField(rate.name) ?? textField(rate.service);
+  const service = rawService && /^(standard|standard delivery)$/i.test(rawService)
+    ? "Envio padrão"
+    : rawService;
+  if (carrier && service && carrier.toLowerCase() !== service.toLowerCase()) return `${carrier} · ${service}`;
+  if (carrier || service) return carrier ?? service!;
+  return "Entrega";
+}
+
 export async function POST(request: Request) {
   let raw: unknown;
   try { raw = await request.json(); } catch { return NextResponse.json({ error: "Dados inválidos." }, { status: 400 }); }
@@ -89,7 +109,7 @@ export async function POST(request: Request) {
         const rawRange = rate.custom_delivery_range ?? rate.delivery_range;
         const range = rawRange && typeof rawRange === "object" ? rawRange as { min?: number } : null;
         return {
-          cart_fingerprint: fingerprint, destination_cep: cep, service_id: String(rate.id), service_name: String(rate.name ?? rate.company ?? "Entrega"),
+          cart_fingerprint: fingerprint, destination_cep: cep, service_id: String(rate.id), service_name: customerServiceName(rate),
           shipping_cents: Math.round(Number(String(rate.custom_price ?? rate.price).replace(",", ".")) * 100),
           eta_days: Number(rate.custom_delivery_time ?? rate.delivery_time ?? range?.min ?? 0) || null,
           item_snapshot: items.map(({ id, quantity, price_cents, color_name }) => ({ id, quantity, price_cents, color_name })), expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),

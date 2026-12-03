@@ -14,7 +14,7 @@ button, input { font: inherit; }
 .soft-shadow { box-shadow: 0 20px 48px rgba(50, 35, 84, .16); }
 .banner-fade-in { animation: bannerFadeIn .55s ease-out both; }
 @keyframes bannerFadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
-.checkout-payment-fill { transform: scaleX(0); transform-origin: left; background: linear-gradient(90deg, rgb(221 244 106 / 12%), rgb(221 244 106 / 38%)); animation: checkoutPaymentFill 2.2s ease-in-out infinite; }
+.checkout-payment-fill { transform: scaleX(0); transform-origin: left; background: rgb(67, 40, 159); animation: checkoutPaymentFill 2.2s ease-in-out infinite; }
 @keyframes checkoutPaymentFill { 0% { transform: scaleX(0); } 72% { transform: scaleX(1); } 100% { transform: scaleX(1); } }
 @media (prefers-reduced-motion: reduce) { .checkout-payment-fill { animation: none; transform: scaleX(.84); } }
 .admin-input { display: block; width: 100%; height: 42px; margin-top: 8px; border: 1px solid #e5dff0; border-radius: 12px; background: #fff; padding: 0 12px; color: #29233e; font: inherit; font-size: 13px; outline: none; transition: border-color .15s, box-shadow .15s; }
