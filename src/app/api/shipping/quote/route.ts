@@ -27,12 +27,17 @@ export async function POST(request: Request) {
     });
     const data: unknown = await quoteResponse.json().catch(() => null);
     if (!quoteResponse.ok) {
+      const providerErrors = data && typeof data === "object" && "errors" in data ? (data as { errors?: unknown }).errors : null;
+      const rejectedFields = providerErrors && typeof providerErrors === "object" && !Array.isArray(providerErrors)
+        ? Object.keys(providerErrors).filter(field => /^[a-zA-Z0-9_.]+$/.test(field)).slice(0, 6)
+        : [];
+      if (rejectedFields.length) console.error("[shipping.quote] Campos rejeitados pelo Melhor Envio", { status: quoteResponse.status, fields: rejectedFields });
       const error = quoteResponse.status === 401
         ? "O Melhor Envio recusou o token. Confira se o token e o ambiente (Sandbox/Produção) correspondem."
         : quoteResponse.status === 403
           ? "O token do Melhor Envio não tem a permissão shipping-calculate. Reconecte a conta e autorize essa permissão."
           : quoteResponse.status === 422
-            ? "O Melhor Envio recusou os dados da cotação. Confira os CEPs, o peso e as dimensões cadastradas nos produtos."
+            ? `O Melhor Envio recusou os dados da cotação. Confira CEPs, peso e dimensões${rejectedFields.length ? ` (campos: ${rejectedFields.join(", ")})` : ""}.`
             : quoteResponse.status === 429
               ? "O Melhor Envio limitou temporariamente as cotações. Aguarde um pouco e tente novamente."
               : "O Melhor Envio está temporariamente indisponível para cotação.";
