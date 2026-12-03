@@ -33,7 +33,7 @@ export function CheckoutFlow() {
   const [billingAddress, setBillingAddress] = useState<Address>(blankAddress);
   const [quotes, setQuotes] = useState<Quote[]>([]); const [quoteId, setQuoteId] = useState(""); const [subtotal, setSubtotal] = useState(0);
   const [method, setMethod] = useState<"pix" | "card">("pix"); const [step, setStep] = useState<"address" | "payment" | "done">("address");
-  const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [debugJson, setDebugJson] = useState("");
   const [result, setResult] = useState<{ order_number: number; checkout_token: string; payment_status: string; challenge_url?: string | null; pix?: { qr_code?: string; qr_code_base64?: string; ticket_url?: string }; total_cents: number; discount_cents: number; shipping_cents: number } | null>(null);
   const [liveStatus, setLiveStatus] = useState("");
   const [installments, setInstallments] = useState<Installment[]>([]); const [selectedInstallment, setSelectedInstallment] = useState(1);
@@ -232,7 +232,7 @@ export function CheckoutFlow() {
   }, [result]);
 
   async function requestQuotes(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError(""); setNotice("");
+    event.preventDefault(); setBusy(true); setError(""); setNotice(""); setDebugJson("");
     const destinationCep = customer.cep.replace(/\D/g, "");
     try {
       if (destinationCep.length !== 8) throw new Error("Informe um CEP de destino com 8 dígitos.");
@@ -255,7 +255,7 @@ export function CheckoutFlow() {
 
   async function submitPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); if (!selectedQuote || result) return;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(""); setNotice(""); setDebugJson("");
     try {
       if (!billingSameAsShipping && (billingAddress.cep.replace(/\D/g, "").length !== 8 || !billingAddress.street.trim() || !billingAddress.number.trim() || !billingAddress.neighborhood.trim() || !billingAddress.city.trim() || billingAddress.state.trim().length !== 2)) throw new Error("Preencha o endereço de cobrança, incluindo um CEP válido.");
       if (!isValidCpf(customer.cpf)) throw new Error("Informe um CPF válido para continuar.");
@@ -293,6 +293,7 @@ export function CheckoutFlow() {
       }) });
       const data = await response.json();
       if (!response.ok) {
+        if (config?.environment === "test" && data.diagnostic && typeof data.diagnostic === "object") setDebugJson(JSON.stringify(data.diagnostic, null, 2));
         if (response.status === 409 || response.status >= 500) { setQuotes([]); setQuoteId(""); setStep("address"); }
         const labels: Record<string, string> = { items: "itens da sacola", quote_id: "cotação do frete", method: "forma de pagamento", name: "nome", email: "e-mail", cpf: "CPF", phone: "telefone", address: "endereço de entrega", "address.postal_code": "CEP de entrega", "address.street": "rua de entrega", "address.number": "número de entrega", "address.complement": "complemento de entrega", "address.neighborhood": "bairro de entrega", "address.city": "cidade de entrega", "address.state": "UF de entrega", billing_address: "endereço de cobrança", "billing_address.postal_code": "CEP de cobrança", "billing_address.street": "rua de cobrança", "billing_address.number": "número de cobrança", "billing_address.complement": "complemento de cobrança", "billing_address.neighborhood": "bairro de cobrança", "billing_address.city": "cidade de cobrança", "billing_address.state": "UF de cobrança", card_token: "dados do cartão", payment_method_id: "bandeira do cartão", installments: "parcelas", saved_card: "cartão salvo" };
         const fields: string[] = Array.isArray(data.fields) ? Array.from(new Set<string>((data.fields as unknown[]).filter((field): field is string => typeof field === "string"))) : [];
@@ -330,6 +331,7 @@ export function CheckoutFlow() {
             <label className="text-xs font-semibold">Cidade<input required autoComplete="address-level2" value={customer.city} onChange={change(setCustomer, customer, "city")} className={field}/></label>
             <label className="text-xs font-semibold">UF<input required maxLength={2} autoComplete="address-level1" value={customer.state} onChange={change(setCustomer, customer, "state")} className={field}/></label>
             {error && <Notice tone="error">{error}</Notice>}
+            {debugJson && <pre role="status" className="sm:col-span-2 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-[#241c38] p-3 text-[10px] leading-4 text-[#e8e1ef]"><strong className="mb-2 block text-[#ddf46a]">Diagnóstico Mercado Pago · ambiente de teste</strong>{debugJson}</pre>}
             <button disabled={busy || Boolean(configError)} className="sm:col-span-2 mt-2 flex h-12 items-center justify-center gap-2 rounded-full bg-[#5b3cc4] text-sm font-bold text-white disabled:opacity-60">{busy ? <><LoaderCircle className="animate-spin" size={17}/> Consultando frete...</> : <>Calcular frete <PackageCheck size={17}/></>}</button>
           </form>
         </>}
@@ -369,6 +371,7 @@ export function CheckoutFlow() {
             <p className="mt-3 text-[10px] leading-4 text-[#817a8d]">Os dados do cartão são digitados em campos seguros do Mercado Pago. A loja não recebe nem armazena o número completo, a validade ou o código de segurança.</p>
           </>}
           {notice && <Notice tone="info">{notice}</Notice>}{error && <Notice tone="error">{error}</Notice>}
+          {debugJson && <pre role="status" className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-[#241c38] p-3 text-[10px] leading-4 text-[#e8e1ef]"><strong className="mb-2 block text-[#ddf46a]">Diagnóstico Mercado Pago · ambiente de teste</strong>{debugJson}</pre>}
           <button onClick={() => { setStep("address"); setQuotes([]); setQuoteId(""); }} type="button" className="mt-5 text-xs font-semibold text-[#5b3cc4]">Voltar e alterar endereço</button>
           <form onSubmit={submitPayment}><button disabled={busy || (method === "card" && !installments.length)} aria-busy={busy} className="relative isolate mt-3 flex h-12 w-full items-center justify-center gap-2 overflow-hidden rounded-full bg-[#5b3cc4] text-sm font-bold text-white disabled:opacity-60">{busy && <span aria-hidden="true" className="checkout-payment-fill absolute inset-0 rounded-full"/>}<span role={busy ? "status" : undefined} className="relative z-10 inline-flex items-center justify-center gap-2">{busy ? <><LoaderCircle className="animate-spin" size={17}/> Processando pagamento</> : <>Pagar {formatPrice(total / 100)} <LockKeyhole size={15}/></>}</span></button></form>
         </>}
