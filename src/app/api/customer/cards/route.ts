@@ -69,7 +69,7 @@ export async function POST(request: Request) {
   try {
     const { secrets } = await loadIntegrationSettings();
     if (!secrets.mp_access_token) return NextResponse.json({ error: "Pagamento indisponível no momento." }, { status: 503 });
-    const customerId = await getOrCreateCustomer(customer.user, parsed.data.cardholder_name, secrets.mp_access_token);
+    const customerId = await getOrCreateCustomer({ id: customer.user.id, email: customer.user.email! }, parsed.data.cardholder_name, secrets.mp_access_token);
     const response = await fetch(`https://api.mercadopago.com/v1/customers/${encodeURIComponent(customerId)}/cards`, {
       method: "POST", cache: "no-store", headers: { Authorization: `Bearer ${secrets.mp_access_token}`, "Content-Type": "application/json", "X-Idempotency-Key": randomUUID() },
       body: JSON.stringify({ token: parsed.data.token }),

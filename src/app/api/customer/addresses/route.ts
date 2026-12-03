@@ -13,7 +13,7 @@ export async function GET() {
   const service = createServiceClient();
   const { data, error } = await service.from("customer_addresses").select("id,label,encrypted_address,is_default,created_at,updated_at").eq("user_id", customer.user.id).order("is_default", { ascending: false }).order("updated_at", { ascending: false });
   if (error) return NextResponse.json({ error: "Aplique a migration de endereços no Supabase." }, { status: 503 });
-  try { return NextResponse.json({ addresses: (data ?? []).map(row => ({ id: row.id, label: row.label, is_default: row.is_default, ...decryptSettings<Address>(row.encrypted_address) })) }); }
+  try { return NextResponse.json({ addresses: (data ?? []).map(row => { const address = decryptSettings<Address>(row.encrypted_address); return { id: row.id, ...address, label: row.label, is_default: row.is_default }; }) }); }
   catch { return NextResponse.json({ error: "Não foi possível descriptografar os endereços salvos." }, { status: 503 }); }
 }
 
