@@ -6,6 +6,21 @@ import { getMelhorEnvioAccessToken } from "@/lib/integrations/melhor-envio";
 
 const schema = z.object({ items: z.array(z.object({ slug: z.string(), quantity: z.number().int(), color: z.string().max(80).optional() })).min(1).max(50), cep: z.string().regex(/^\d{8}$/) });
 
+function extractRates(value: unknown, depth = 0): unknown[] | null {
+  if (depth > 3) return null;
+  if (Array.isArray(value)) return value;
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (record.id !== undefined && (record.price !== undefined || record.custom_price !== undefined)) return [record];
+  for (const key of ["data", "rates", "quotes", "services", "options", "result", "items"]) {
+    if (record[key] !== undefined) {
+      const rates = extractRates(record[key], depth + 1);
+      if (rates) return rates;
+    }
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
   let raw: unknown;
   try { raw = await request.json(); } catch { return NextResponse.json({ error: "Dados inválidos." }, { status: 400 }); }
@@ -53,19 +68,26 @@ export async function POST(request: Request) {
               : "O Melhor Envio está temporariamente indisponível para cotação.";
       return NextResponse.json({ error }, { status: 502 });
     }
-    if (!Array.isArray(data)) {
-      console.error("[shipping.quote] Resposta inesperada do Melhor Envio", { status: quoteResponse.status, contentType: quoteResponse.headers.get("content-type") });
-      return NextResponse.json({ error: "O Melhor Envio respondeu em um formato inesperado. Tente novamente mais tarde." }, { status: 502 });
+    const rates = extractRates(data);
+    if (!rates) {
+      const responseKeys = data && typeof data === "object" && !Array.isArray(data) ? Object.keys(data).filter(key => /^[a-zA-Z0-9_]+$/.test(key)).slice(0, 8) : [];
+      const message = data && typeof data === "object" && "message" in data && typeof data.message === "string"
+        ? data.message.replace(/\b\d{5}-\d{3}\b|\b\d{8}\b/g, "CEP informado").slice(0, 180)
+        : "";
+      console.error("[shipping.quote] Resposta sem lista de serviços do Melhor Envio", { status: quoteResponse.status, contentType: quoteResponse.headers.get("content-type"), keys: responseKeys });
+      const shapeHint = responseKeys.length ? ` Campos recebidos: ${responseKeys.join(", ")}.` : "";
+      return NextResponse.json({ error: `${message || "O Melhor Envio respondeu sem uma lista de modalidades de frete."}${shapeHint}` }, { status: 502 });
     }
     const supabaseClient = supabase;
     const fingerprint = itemFingerprint(items, cep);
-    const rows = data.filter((rate): rate is Record<string, unknown> => Boolean(rate && typeof rate === "object" && rate.error !== true && rate.price !== undefined && rate.id !== undefined))
+    const rows = rates.filter((rate): rate is Record<string, unknown> => Boolean(rate && typeof rate === "object" && rate.error !== true && rate.has_error !== true && (rate.custom_price !== undefined || rate.price !== undefined) && rate.id !== undefined))
       .map(rate => {
-        const range = rate.delivery_range && typeof rate.delivery_range === "object" ? rate.delivery_range as { min?: number } : null;
+        const rawRange = rate.custom_delivery_range ?? rate.delivery_range;
+        const range = rawRange && typeof rawRange === "object" ? rawRange as { min?: number } : null;
         return {
           cart_fingerprint: fingerprint, destination_cep: cep, service_id: String(rate.id), service_name: String(rate.name ?? rate.company ?? "Entrega"),
           shipping_cents: Math.round(Number(String(rate.custom_price ?? rate.price).replace(",", ".")) * 100),
-          eta_days: Number(rate.delivery_time ?? range?.min ?? 0) || null,
+          eta_days: Number(rate.custom_delivery_time ?? rate.delivery_time ?? range?.min ?? 0) || null,
           item_snapshot: items.map(({ id, quantity, price_cents, color_name }) => ({ id, quantity, price_cents, color_name })), expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
         };
       }).filter(row => Number.isFinite(row.shipping_cents) && row.shipping_cents >= 0);
