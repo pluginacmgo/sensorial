@@ -16,6 +16,26 @@ const schema = z.object({
 });
 
 function decimal(cents: number) { return (cents / 100).toFixed(2); }
+function mercadoPagoItems(items: Awaited<ReturnType<typeof getTrustedItems>>, shippingCents: number, discountCents: number, shippingName: string) {
+  const subtotalCents = items.reduce((sum, item) => sum + item.price_cents * item.quantity, 0);
+  const allocations = items.map(item => ({ cents: Math.floor(discountCents * item.price_cents * item.quantity / subtotalCents), remainder: (discountCents * item.price_cents * item.quantity) % subtotalCents }));
+  let remainingDiscount = discountCents - allocations.reduce((sum, allocation) => sum + allocation.cents, 0);
+  const remainderOrder = allocations.map((allocation, index) => ({ index, remainder: allocation.remainder })).sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (let index = 0; index < remainingDiscount; index++) allocations[remainderOrder[index].index].cents++;
+
+  const result: Array<{ title: string; quantity: number; unit_price: string; external_code: string }> = [];
+  items.forEach((item, index) => {
+    const lineTotal = item.price_cents * item.quantity - allocations[index].cents;
+    const baseUnitPrice = Math.floor(lineTotal / item.quantity);
+    const higherPriceUnits = lineTotal % item.quantity;
+    const regularPriceUnits = item.quantity - higherPriceUnits;
+    const title = `${item.name} — ${item.color_name}${item.quantity > 1 ? ` (${item.quantity} un.)` : ""}`;
+    if (regularPriceUnits > 0) result.push({ title, quantity: regularPriceUnits, unit_price: decimal(baseUnitPrice), external_code: item.sku });
+    if (higherPriceUnits > 0) result.push({ title, quantity: higherPriceUnits, unit_price: decimal(baseUnitPrice + 1), external_code: item.sku });
+  });
+  if (shippingCents > 0) result.push({ title: `Frete — ${shippingName}`, quantity: 1, unit_price: decimal(shippingCents), external_code: "SHIPPING" });
+  return result;
+}
 function formatPostalCode(value: string) { const digits = value.replace(/\D/g, ""); return digits.length === 8 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits; }
 function mercadoPagoAddress(address: z.infer<typeof addressSchema>) {
   const complement = address.complement?.trim();
@@ -130,7 +150,7 @@ export async function POST(request: Request) {
       : { id: values.payment_method_id, type: "credit_card", token: values.card_token, installments: Math.min(values.installments ?? 1, settings.max_installments) };
     const paymentBody = {
       type: "online", total_amount: amount, external_reference: order.id, processing_mode: "automatic",
-      items: items.map(item => ({ title: `${item.name} — ${item.color_name}`, quantity: item.quantity, unit_price: decimal(item.price_cents), external_code: item.sku })),
+      items: mercadoPagoItems(items, quote.shipping_cents, discount, quote.service_name),
       payer: {
         ...(mercadopagoCustomerId ? { customer_id: mercadopagoCustomerId } : {}),
         entity_type: "individual", email: values.email, first_name: values.name.split(/\s+/)[0], last_name: values.name.split(/\s+/).slice(1).join(" ") || values.name,
