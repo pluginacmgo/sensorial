@@ -18,7 +18,8 @@ const schema = z.object({
 function decimal(cents: number) { return (cents / 100).toFixed(2); }
 function formatPostalCode(value: string) { const digits = value.replace(/\D/g, ""); return digits.length === 8 ? `${digits.slice(0, 5)}-${digits.slice(5)}` : digits; }
 function mercadoPagoAddress(address: z.infer<typeof addressSchema>) {
-  return { zip_code: formatPostalCode(address.postal_code), street_name: address.street, street_number: address.number, neighborhood: address.neighborhood, city: address.city, state: address.state.toUpperCase(), complement: address.complement };
+  const complement = address.complement?.trim();
+  return { zip_code: formatPostalCode(address.postal_code), street_name: address.street, street_number: address.number, neighborhood: address.neighborhood, city: address.city, state: address.state.toUpperCase(), ...(complement ? { complement } : {}) };
 }
 function paymentStatus(status: unknown) {
   if (status === "processed") return "paid";
@@ -155,8 +156,9 @@ export async function POST(request: Request) {
       const failure = mpData && typeof mpData === "object" && !Array.isArray(mpData) ? mpData as Record<string, unknown> : {};
       const privateValues = [values.email, cpf, phoneDigits, values.name, values.phone, values.address.postal_code, values.address.street, values.address.number, values.address.neighborhood, values.address.city, billingAddress.postal_code, billingAddress.street, billingAddress.number, billingAddress.neighborhood, billingAddress.city].filter((value): value is string => typeof value === "string");
       const redact = (text: string) => redactProviderText(text, privateValues);
-      const issues = summarizeProviderIssues(failure, redact);
-      if (!issues.length && Array.isArray(mpData)) summarizeProviderIssues(mpData, redact, "errors", 0, issues);
+      const rawIssues = summarizeProviderIssues(failure, redact);
+      if (!rawIssues.length && Array.isArray(mpData)) summarizeProviderIssues(mpData, redact, "errors", 0, rawIssues);
+      const issues = [...new Map(rawIssues.map(issue => [JSON.stringify(issue), issue])).values()];
       const nestedError = failure.error && typeof failure.error === "object" && !Array.isArray(failure.error) ? failure.error as Record<string, unknown> : null;
       const providerError = providerText(failure.error) ?? providerText(failure.code) ?? providerText(nestedError?.code) ?? issues.find(issue => issue.code)?.code;
       const rawProviderMessage = providerText(failure.message) ?? providerText(failure.error_description) ?? issues.find(issue => issue.message)?.message;
