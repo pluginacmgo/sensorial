@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { Check, Heart, Plus } from "lucide-react";
 import Link from "next/link";
-import { products as defaultProducts, formatPrice, type Product } from "@/data/products";
+import { formatPrice, type Product } from "@/data/products";
 import { ProductArt } from "@/components/product-art";
 import { useCartStore } from "@/stores/cart";
 import { useCustomerPreferences } from "@/stores/customer-preferences";
 
 const tones = [{ name: "Sálvia", hex: "#94a98b" }, { name: "Areia", hex: "#d7b994" }, { name: "Lavanda", hex: "#a6a9c9" }, { name: "Terracota", hex: "#c9826d" }];
 
-export function ProductGrid({ products = defaultProducts }: { products?: Product[] }) {
+export function ProductGrid({ products }: { products: Product[] }) {
   const [activeCategory, setActiveCategory] = useState("Todos");
   const [selectedColors, setSelectedColors] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState("");

@@ -17,7 +17,7 @@ Abra [http://localhost:3000](http://localhost:3000).
 
 ## Estado atual
 
-- Os seis produtos e seus preços são dados fictícios em `src/data/products.ts`.
+- A loja mostra somente produtos ativos cadastrados no Supabase; não há catálogo de demonstração.
 - A vitrine tem banners rotativos e a busca do header oferece sugestões; os resultados abrem em `/buscar`.
 - A fonte Rubik é servida localmente e a home mantém as seções estáticas no servidor.
 - Busca, filtros, variantes de cor e quantidades da sacola funcionam no navegador; a sacola ainda não persiste entre sessões.

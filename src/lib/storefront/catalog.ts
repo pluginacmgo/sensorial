@@ -1,6 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
-import { products as demoProducts, type Product } from "@/data/products";
+import type { Product } from "@/data/products";
 import { createServiceClient } from "@/lib/supabase/service";
 
 const getCachedProducts = unstable_cache(async (): Promise<Product[]> => {
@@ -15,6 +15,6 @@ const getCachedProducts = unstable_cache(async (): Promise<Product[]> => {
 }, ["sensorial-storefront-products-v1"], { revalidate: 300, tags: ["storefront-products"] });
 
 export async function getStorefrontProducts() {
-  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) return demoProducts;
-  try { return await getCachedProducts(); } catch { return demoProducts; }
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) return [];
+  try { return await getCachedProducts(); } catch { return []; }
 }
