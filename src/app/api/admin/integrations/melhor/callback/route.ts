@@ -27,7 +27,11 @@ export async function GET(request: NextRequest) {
     const body = new URLSearchParams({ grant_type: "authorization_code", client_id: secrets.melhor_client_id, client_secret: secrets.melhor_client_secret, redirect_uri: settings.melhor_redirect_uri, code });
     const tokenResponse = await fetch(`${base}/oauth/token`, { method: "POST", headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded", "User-Agent": `Sensorial (${settings.store_support_email})` }, body, cache: "no-store" });
     const tokens = await tokenResponse.json().catch(() => null);
-    if (!tokenResponse.ok || typeof tokens?.access_token !== "string" || typeof tokens?.refresh_token !== "string") return adminReturn(request, "token-error");
+    if (!tokenResponse.ok || typeof tokens?.access_token !== "string" || typeof tokens?.refresh_token !== "string") {
+      if (tokens?.error === "invalid_client") return adminReturn(request, "client-error");
+      if (tokens?.error === "invalid_grant") return adminReturn(request, "code-error");
+      return adminReturn(request, "token-error");
+    }
     const nextSecrets: IntegrationSecrets = { ...secrets, melhor_access_token: tokens.access_token, melhor_refresh_token: tokens.refresh_token };
     const { error } = await supabase.from("integration_settings").update({ encrypted_secrets: encryptSettings(nextSecrets), updated_at: new Date().toISOString() }).eq("id", true);
     if (error) return adminReturn(request, "save-error");
