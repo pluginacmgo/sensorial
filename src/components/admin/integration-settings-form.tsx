@@ -1,19 +1,17 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, LockKeyhole, Save } from "lucide-react";
+import { Check, Copy, LockKeyhole, Save } from "lucide-react";
 import type { StoreSettings } from "@/lib/integrations/settings";
 
 type Configured = { mp_access_token: boolean; mp_webhook_secret: boolean; melhor_access_token: boolean; melhor_refresh_token: boolean; melhor_client_id: boolean; melhor_client_secret: boolean };
 const inputClass = "mt-2 w-full rounded-xl border border-[#e4deec] bg-white px-3 py-3 text-sm outline-none transition focus:border-[#5b3cc4]";
 
-export function IntegrationSettingsForm({ initial, configured }: { initial: StoreSettings; configured: Configured }) {
+export function IntegrationSettingsForm({ initial, configured, webhookUrl, callbackUrl: initialCallbackUrl }: { initial: StoreSettings; configured: Configured; webhookUrl: string; callbackUrl: string }) {
   const [error, setError] = useState(""); const [saved, setSaved] = useState(false); const [pending, setPending] = useState(false);
-  const [checking, setChecking] = useState(false); const [connection, setConnection] = useState(""); const [webhookUrl, setWebhookUrl] = useState(""); const [callbackUrl, setCallbackUrl] = useState("");
+  const [checking, setChecking] = useState(false); const [connection, setConnection] = useState(""); const [copiedWebhook, setCopiedWebhook] = useState(false); const [callbackUrl, setCallbackUrl] = useState(initialCallbackUrl);
   const [clearSecrets, setClearSecrets] = useState({ mp_access_token: false, mp_webhook_secret: false, melhor_access_token: false, melhor_refresh_token: false, melhor_client_id: false, melhor_client_secret: false });
   useEffect(() => {
-    setWebhookUrl(`${window.location.origin}/api/webhooks/mercadopago`);
-    setCallbackUrl(`${window.location.origin}/api/admin/integrations/melhor/callback`);
     const status = new URLSearchParams(window.location.search).get("melhor");
     const messages: Record<string, string> = { connected: "Conta Melhor Envio conectada e tokens protegidos salvos.", "state-error": "A validação de segurança da autorização expirou. Tente conectar novamente.", "authorization-error": "A autorização do Melhor Envio foi recusada ou não retornou código.", "token-error": "Não foi possível trocar o código por tokens. Revise ambiente e credenciais OAuth.", "save-error": "A autorização ocorreu, mas não foi possível salvar os tokens.", "setup-error": "Salve Client ID, Client Secret, callback e e-mail antes de conectar." };
     if (status) setConnection(messages[status] || "Não foi possível conectar ao Melhor Envio.");
@@ -47,6 +45,10 @@ export function IntegrationSettingsForm({ initial, configured }: { initial: Stor
     catch (caught) { setConnection(caught instanceof Error ? caught.message : "Não foi possível testar agora."); }
     finally { setChecking(false); }
   }
+  async function copyWebhookUrl() {
+    try { await navigator.clipboard.writeText(webhookUrl); setCopiedWebhook(true); window.setTimeout(() => setCopiedWebhook(false), 1800); }
+    catch { setError("Não foi possível copiar a URL. Selecione e copie o endereço exibido."); }
+  }
   return <form onSubmit={submit} className="space-y-6">
     <section className="rounded-[24px] border border-[#ebe5f3] bg-[#fffdf8] p-5 sm:p-7">
       <div className="mb-6 flex items-start gap-3"><span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#e8e0ff] text-[#5b3cc4]"><LockKeyhole size={18}/></span><div><h2 className="display text-xl font-bold">Mercado Pago</h2><p className="mt-1 text-xs leading-5 text-[#817a8d]">Chaves secretas são criptografadas antes de salvar. O painel nunca as mostra novamente.</p></div></div>
@@ -62,7 +64,7 @@ export function IntegrationSettingsForm({ initial, configured }: { initial: Stor
         <div className="grid grid-cols-[1fr_auto] items-end gap-3"><label className="text-xs font-semibold text-[#514b60]">Desconto Pix (%)<input name="pix_discount_percent" type="number" min="0" max="50" step="0.1" defaultValue={initial.pix_discount_percent} className={inputClass}/></label><label className="mb-3 flex items-center gap-2 text-xs font-semibold"><input type="checkbox" name="pix_discount_enabled" defaultChecked={initial.pix_discount_enabled} className="h-4 w-4 accent-[#5b3cc4]"/> Ativo</label></div>
       </div>
       <p className="mt-4 rounded-xl bg-[#f6f3ff] p-3 text-[11px] leading-5 text-[#716b80]">O desconto Pix incide apenas sobre os produtos. O frete fica fora do desconto. Segredos permanecem no backend e nunca são enviados ao navegador.</p>
-      <div className="mt-4 rounded-xl border border-[#eee8f4] bg-white p-3 text-[11px] leading-5 text-[#716b80]">Configure esta URL em Webhooks no painel Mercado Pago e habilite eventos de Order: <code className="mt-1 block break-all font-mono text-[#5b3cc4]">{webhookUrl || "Carregando endereço do site…"}</code></div>
+      <div className="mt-4 rounded-xl border border-[#eee8f4] bg-white p-3 text-[11px] leading-5 text-[#716b80]">URL do webhook Mercado Pago · configure-a no painel do provedor e habilite eventos de Order:<div className="mt-2 flex items-center gap-2"><code className="min-w-0 flex-1 break-all font-mono text-[#5b3cc4]">{webhookUrl}</code><button type="button" onClick={copyWebhookUrl} className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[#f1ecff] px-3 py-2 font-bold text-[#5b3cc4]" aria-label="Copiar URL do webhook">{copiedWebhook ? <Check size={14}/> : <Copy size={14}/>}<span>{copiedWebhook ? "Copiada" : "Copiar"}</span></button></div></div>
     </section>
     <section className="rounded-[24px] border border-[#ebe5f3] bg-[#fffdf8] p-5 sm:p-7">
       <h2 className="display text-xl font-bold">Melhor Envio</h2><p className="mt-1 text-xs leading-5 text-[#817a8d]">A cotação usa peso e dimensões cadastrados nos produtos e o CEP de origem abaixo.</p>
