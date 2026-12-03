@@ -5,12 +5,13 @@ import { getTrustedItems, itemFingerprint, subtotalCents, type RequestedItem } f
 import { loadIntegrationSettings } from "@/lib/integrations/settings";
 import { getVerifiedCustomer } from "@/lib/supabase/customer";
 
+const addressSchema = z.object({ postal_code: z.string().max(9), street: z.string().trim().min(2).max(160), number: z.string().trim().min(1).max(30), complement: z.string().trim().max(100).optional(), neighborhood: z.string().trim().min(2).max(100), city: z.string().trim().min(2).max(100), state: z.string().trim().length(2) });
 const schema = z.object({
   items: z.array(z.object({ slug: z.string(), quantity: z.number().int(), color: z.string().max(80).optional() })).min(1).max(50), quote_id: z.string().uuid(),
   method: z.enum(["pix", "card"]), name: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200),
   cpf: z.string().regex(/^[\d.\-/ ]{11,18}$/), phone: z.string().trim().max(30).optional(),
   card_token: z.string().max(500).optional(), payment_method_id: z.string().regex(/^[a-z0-9_-]{1,60}$/i).optional(), installments: z.number().int().min(1).max(12).optional(),
-  address: z.object({ postal_code: z.string().max(9), street: z.string().trim().min(2).max(160), number: z.string().trim().min(1).max(30), complement: z.string().trim().max(100).optional(), neighborhood: z.string().trim().min(2).max(100), city: z.string().trim().min(2).max(100), state: z.string().trim().length(2) }),
+  address: addressSchema, billing_address: addressSchema.optional(),
   device_id: z.string().max(200).optional(), saved_card: z.boolean().optional(),
 });
 
@@ -31,9 +32,14 @@ export async function POST(request: Request) {
   let raw: unknown;
   try { raw = await request.json(); } catch { return NextResponse.json({ error: "Dados do checkout inválidos." }, { status: 400 }); }
   const parsed = schema.safeParse(raw);
-  if (!parsed.success) return NextResponse.json({ error: "Preencha os dados de entrega e pagamento corretamente." }, { status: 400 });
+  if (!parsed.success) {
+    const fields = [...new Set(parsed.error.issues.map(issue => issue.path.join(".")).filter(Boolean))];
+    return NextResponse.json({ error: "Preencha os dados de entrega e pagamento corretamente.", fields }, { status: 400 });
+  }
   const values = parsed.data; const cpf = values.cpf.replace(/\D/g, ""); const cep = values.address.postal_code.replace(/\D/g, "");
-  if (!validCpf(cpf) || cep.length !== 8) return NextResponse.json({ error: "Confira o CPF e o CEP informados." }, { status: 400 });
+  const billingAddress = values.billing_address ?? values.address;
+  const billingCep = billingAddress.postal_code.replace(/\D/g, "");
+  if (!validCpf(cpf) || cep.length !== 8 || billingCep.length !== 8) return NextResponse.json({ error: "Confira o CPF e os CEPs de entrega e cobrança informados." }, { status: 400 });
   if (values.method === "card" && (!values.card_token || !values.payment_method_id || !values.installments)) return NextResponse.json({ error: "Informe os dados do cartão no formulário seguro." }, { status: 400 });
 
   try {
@@ -67,7 +73,7 @@ export async function POST(request: Request) {
       customer_id: customerId, customer_email: values.email, subtotal_cents: subtotal, shipping_cents: quote.shipping_cents, pix_discount_cents: discount, total_cents: total,
       payment_status: "pending", fulfillment_status: "unfulfilled", payment_method: values.method, shipping_service_id: quote.service_id,
       shipping_service_name: quote.service_name, shipping_eta_days: quote.eta_days, shipping_destination_cep: cep,
-      shipping_address: { name: values.name, phone: values.phone ?? "", ...values.address, postal_code: cep }, idempotency_key: idempotency,
+      shipping_address: { name: values.name, phone: values.phone ?? "", ...values.address, postal_code: cep, billing_address: { ...billingAddress, postal_code: billingCep } }, idempotency_key: idempotency,
     }).select("id,order_number,checkout_public_token").single();
     if (orderError || !order) return NextResponse.json({ error: "Não foi possível registrar o pedido." }, { status: 500 });
     const lineItems = items.map(item => ({ order_id: order.id, product_id: item.id, sku: item.sku, product_name: item.name, color_name: item.color_name, quantity: item.quantity, unit_price_cents: item.price_cents }));
@@ -87,7 +93,7 @@ export async function POST(request: Request) {
         ...(mercadopagoCustomerId ? { customer_id: mercadopagoCustomerId } : {}),
         email: values.email, first_name: values.name.split(/\s+/)[0], last_name: values.name.split(/\s+/).slice(1).join(" ") || values.name,
         identification: { type: "CPF", number: cpf }, phone: values.phone ? { number: values.phone.replace(/\D/g, "") } : undefined,
-        address: { zip_code: cep, street_name: values.address.street, street_number: values.address.number, neighborhood: values.address.neighborhood, city: values.address.city, state: values.address.state.toUpperCase(), complement: values.address.complement },
+        address: { zip_code: billingCep, street_name: billingAddress.street, street_number: billingAddress.number, neighborhood: billingAddress.neighborhood, city: billingAddress.city, state: billingAddress.state.toUpperCase(), complement: billingAddress.complement },
       },
       transactions: { payments: [{ amount, payment_method: paymentMethod }] },
       config: { location: { state_id: `BR-${values.address.state.toUpperCase()}` }, ...(values.method === "card" && settings.three_ds_enabled ? { online: { transaction_security: { validation: "on_fraud_risk", liability_shift: "required" } } } : {}) },

@@ -17,7 +17,9 @@ type MPClient = { fields: { create: (name: string, options?: object) => MPField;
 declare global { interface Window { MercadoPago?: new (key: string, options?: object) => MPClient; MP_DEVICE_SESSION_ID?: string } }
 
 type Customer = { name: string; email: string; cpf: string; phone: string; cep: string; street: string; number: string; complement: string; neighborhood: string; city: string; state: string };
+type Address = Pick<Customer, "cep" | "street" | "number" | "complement" | "neighborhood" | "city" | "state">;
 const blank: Customer = { name: "", email: "", cpf: "", phone: "", cep: "", street: "", number: "", complement: "", neighborhood: "", city: "", state: "" };
+const blankAddress: Address = { cep: "", street: "", number: "", complement: "", neighborhood: "", city: "", state: "" };
 const checkoutDraftKey = "sensorial.checkout.contact.v1";
 const field = "mt-2 w-full rounded-xl border border-[#e4deec] bg-white px-3 py-3 text-sm outline-none transition focus:border-[#5b3cc4]";
 
@@ -27,6 +29,8 @@ export function CheckoutFlow() {
   const [config, setConfig] = useState<CheckoutConfig | null>(null);
   const [configError, setConfigError] = useState("");
   const [customer, setCustomer] = useState(blank);
+  const [billingSameAsShipping, setBillingSameAsShipping] = useState(true);
+  const [billingAddress, setBillingAddress] = useState<Address>(blankAddress);
   const [quotes, setQuotes] = useState<Quote[]>([]); const [quoteId, setQuoteId] = useState(""); const [subtotal, setSubtotal] = useState(0);
   const [method, setMethod] = useState<"pix" | "card">("pix"); const [step, setStep] = useState<"address" | "payment" | "done">("address");
   const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [notice, setNotice] = useState("");
@@ -62,6 +66,15 @@ export function CheckoutFlow() {
             if (typeof value === "string") restored[key] = value.slice(0, key === "email" ? 200 : 160);
           }
           setCustomer(restored);
+          if (record.billingSameAsShipping === false) setBillingSameAsShipping(false);
+          if (record.billingAddress && typeof record.billingAddress === "object") {
+            const restoredBilling = { ...blankAddress };
+            for (const key of Object.keys(blankAddress) as Array<keyof Address>) {
+              const value = (record.billingAddress as Record<string, unknown>)[key];
+              if (typeof value === "string") restoredBilling[key] = value.slice(0, 160);
+            }
+            setBillingAddress(restoredBilling);
+          }
         }
       }
     } catch { /* dados locais inválidos são descartados */ }
@@ -71,9 +84,9 @@ export function CheckoutFlow() {
   useEffect(() => {
     if (!customerDraftReady.current) return;
     const { cpf: _cpf, ...contactAndAddress } = customer;
-    try { sessionStorage.setItem(checkoutDraftKey, JSON.stringify(contactAndAddress)); }
+    try { sessionStorage.setItem(checkoutDraftKey, JSON.stringify({ ...contactAndAddress, billingSameAsShipping, billingAddress })); }
     catch { /* checkout continua disponível se o armazenamento local estiver bloqueado */ }
-  }, [customer]);
+  }, [customer, billingSameAsShipping, billingAddress]);
 
   useEffect(() => { fetch("/api/checkout/config", { cache: "no-store" }).then(async response => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Pagamentos indisponíveis."); setConfig(data); }).catch(err => setConfigError(err instanceof Error ? err.message : "Pagamentos indisponíveis.")); }, []);
 
@@ -244,6 +257,7 @@ export function CheckoutFlow() {
     event.preventDefault(); if (!selectedQuote || result) return;
     setBusy(true); setError(""); setNotice("");
     try {
+      if (!billingSameAsShipping && (billingAddress.cep.replace(/\D/g, "").length !== 8 || !billingAddress.street.trim() || !billingAddress.number.trim() || !billingAddress.neighborhood.trim() || !billingAddress.city.trim() || billingAddress.state.trim().length !== 2)) throw new Error("Preencha o endereço de cobrança, incluindo um CEP válido.");
       if (!isValidCpf(customer.cpf)) throw new Error("Informe um CPF válido para continuar.");
       let cardToken = "";
       let payWithSavedCard = false;
@@ -273,15 +287,23 @@ export function CheckoutFlow() {
       const response = await fetch("/api/checkout/payment", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
         items: cartItems, quote_id: quoteId, method, name: customer.name, email: customer.email, cpf: customer.cpf, phone: customer.phone,
         address: { postal_code: customer.cep, street: customer.street, number: customer.number, complement: customer.complement, neighborhood: customer.neighborhood, city: customer.city, state: customer.state.toUpperCase() },
+        billing_address: (() => { const address = billingSameAsShipping ? customer : billingAddress; return { postal_code: address.cep, street: address.street, number: address.number, complement: address.complement, neighborhood: address.neighborhood, city: address.city, state: address.state.toUpperCase() }; })(),
         ...(method === "card" ? { card_token: cardToken, payment_method_id: paymentMethodId, installments: selectedInstallment, saved_card: payWithSavedCard } : {}),
         device_id: window.MP_DEVICE_SESSION_ID,
       }) });
-      const data = await response.json(); if (!response.ok) throw new Error(data.error || "Não foi possível iniciar o pagamento.");
+      const data = await response.json();
+      if (!response.ok) {
+        if (response.status === 409 || response.status >= 500) { setQuotes([]); setQuoteId(""); setStep("address"); }
+        const labels: Record<string, string> = { items: "itens da sacola", quote_id: "cotação do frete", method: "forma de pagamento", name: "nome", email: "e-mail", cpf: "CPF", phone: "telefone", address: "endereço de entrega", "address.postal_code": "CEP de entrega", "address.street": "rua de entrega", "address.number": "número de entrega", "address.complement": "complemento de entrega", "address.neighborhood": "bairro de entrega", "address.city": "cidade de entrega", "address.state": "UF de entrega", billing_address: "endereço de cobrança", "billing_address.postal_code": "CEP de cobrança", "billing_address.street": "rua de cobrança", "billing_address.number": "número de cobrança", "billing_address.complement": "complemento de cobrança", "billing_address.neighborhood": "bairro de cobrança", "billing_address.city": "cidade de cobrança", "billing_address.state": "UF de cobrança", card_token: "dados do cartão", payment_method_id: "bandeira do cartão", installments: "parcelas", saved_card: "cartão salvo" };
+        const fields: string[] = Array.isArray(data.fields) ? Array.from(new Set<string>((data.fields as unknown[]).filter((field): field is string => typeof field === "string"))) : [];
+        const details = fields.length ? ` Confira: ${[...new Set(fields.map(field => labels[field] ?? labels[field.split(".")[0]] ?? field))].join(", ")}.` : "";
+        throw new Error(`${data.error || "Não foi possível iniciar o pagamento."}${details}`);
+      }
       if (data.payment_status === "failed" || data.payment_status === "cancelled") { setError("O Mercado Pago recusou ou cancelou a tentativa. Revise os dados e calcule o frete novamente para tentar outra vez."); setQuotes([]); setQuoteId(""); setStep("address"); return; }
       setResult(data); setLiveStatus(data.payment_status); setStep("done"); clearCart();
       try { sessionStorage.removeItem(checkoutDraftKey); } catch { /* pedido já foi criado */ }
       if (method === "card") { setNotice(data.payment_status === "paid" ? "Pagamento aprovado." : "Pagamento enviado para análise. Acompanhe a atualização aqui."); }
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível concluir o pagamento."); setQuotes([]); setQuoteId(""); setStep("address"); }
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Não foi possível concluir o pagamento."); }
     finally { setBusy(false); }
   }
 
@@ -313,6 +335,18 @@ export function CheckoutFlow() {
         </>}
         {step === "payment" && selectedQuote && <>
           <StepHeading number="02" title="Forma de pagamento" description="Escolha Pix ou cartão antes de informar os dados de pagamento."/>
+          <div className="mt-5 rounded-2xl border border-[#e8e1ef] bg-[#fffdf8] p-4">
+            <label className="flex cursor-pointer items-start gap-3 text-sm font-semibold"><input type="checkbox" checked={billingSameAsShipping} onChange={event => { const same = event.target.checked; setBillingSameAsShipping(same); if (!same && !billingAddress.street && !billingAddress.cep) setBillingAddress({ cep: customer.cep, street: customer.street, number: customer.number, complement: customer.complement, neighborhood: customer.neighborhood, city: customer.city, state: customer.state }); }} className="mt-0.5 h-4 w-4 accent-[#5b3cc4]"/><span>Endereço de cobrança igual ao endereço de entrega</span></label>
+            {!billingSameAsShipping && <div className="mt-4 grid gap-4 sm:grid-cols-2"><p className="text-xs font-bold sm:col-span-2">Endereço de cobrança</p>
+              <label className="text-xs font-semibold">CEP<input inputMode="numeric" autoComplete="billing postal-code" value={billingAddress.cep} onChange={event => setBillingAddress(current => ({ ...current, cep: maskCep(event.target.value) }))} className={field} placeholder="00000-000" maxLength={9}/></label>
+              <label className="text-xs font-semibold sm:col-span-2">Rua<input autoComplete="billing address-line1" value={billingAddress.street} onChange={change(setBillingAddress, billingAddress, "street")} className={field}/></label>
+              <label className="text-xs font-semibold">Número<input autoComplete="billing address-line2" value={billingAddress.number} onChange={change(setBillingAddress, billingAddress, "number")} className={field}/></label>
+              <label className="text-xs font-semibold">Complemento<input autoComplete="billing address-line3" value={billingAddress.complement} onChange={change(setBillingAddress, billingAddress, "complement")} className={field}/></label>
+              <label className="text-xs font-semibold">Bairro<input autoComplete="billing address-level3" value={billingAddress.neighborhood} onChange={change(setBillingAddress, billingAddress, "neighborhood")} className={field}/></label>
+              <label className="text-xs font-semibold">Cidade<input autoComplete="billing address-level2" value={billingAddress.city} onChange={change(setBillingAddress, billingAddress, "city")} className={field}/></label>
+              <label className="text-xs font-semibold">UF<input maxLength={2} autoComplete="billing address-level1" value={billingAddress.state} onChange={change(setBillingAddress, billingAddress, "state")} className={field}/></label>
+            </div>}
+          </div>
           <div className="mt-5 flex flex-wrap gap-3"><MethodButton active={method === "pix"} onClick={() => { setMethod("pix"); setNotice(""); }} disabled={!config?.pixEnabled}><QrCode size={18}/> Pix</MethodButton><MethodButton active={method === "card"} onClick={() => { setMethod("card"); setNotice(""); }} disabled={!config?.cardEnabled}><CreditCard size={18}/> Cartão</MethodButton></div>
           <div className="mt-5 rounded-2xl bg-[#f6f3ff] p-4"><div className="flex justify-between gap-3 text-xs"><span className="text-[#817a8d]">Frete · {selectedQuote.name}</span><strong>{formatPrice(selectedQuote.price_cents / 100)}</strong></div><p className="mt-2 text-[11px] text-[#817a8d]">Entrega estimada em {selectedQuote.eta_days ? `${selectedQuote.eta_days} dias úteis` : "prazo informado pela transportadora"} · CEP {customer.cep}</p></div>
           <fieldset className="mt-5"><legend className="mb-2 text-xs font-bold">Escolha a modalidade de frete</legend><div className="grid gap-2">{quotes.map(rate => <label key={rate.id} className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border p-3 text-xs transition ${quoteId === rate.id ? "border-[#5b3cc4] bg-[#f6f3ff]" : "border-[#e7e0ee] bg-white"}`}><span className="flex items-center gap-3"><input type="radio" name="shipping-rate" checked={quoteId === rate.id} onChange={() => setQuoteId(rate.id)} className="accent-[#5b3cc4]"/><span><strong className="block">{rate.name}</strong><span className="mt-1 block text-[#817a8d]">{rate.eta_days ? `${rate.eta_days} dias úteis` : "Prazo da transportadora"}</span></span></span><strong className="shrink-0">{formatPrice(rate.price_cents / 100)}</strong></label>)}</div></fieldset>
@@ -336,7 +370,7 @@ export function CheckoutFlow() {
           </>}
           {notice && <Notice tone="info">{notice}</Notice>}{error && <Notice tone="error">{error}</Notice>}
           <button onClick={() => { setStep("address"); setQuotes([]); setQuoteId(""); }} type="button" className="mt-5 text-xs font-semibold text-[#5b3cc4]">Voltar e alterar endereço</button>
-          <form onSubmit={submitPayment}><button disabled={busy || (method === "card" && !installments.length)} className="mt-3 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#5b3cc4] text-sm font-bold text-white disabled:opacity-60">{busy ? <><LoaderCircle className="animate-spin" size={17}/> Processando...</> : <>Pagar {formatPrice(total / 100)} <LockKeyhole size={15}/></>}</button></form>
+          <form onSubmit={submitPayment}><button disabled={busy || (method === "card" && !installments.length)} aria-busy={busy} className="relative isolate mt-3 flex h-12 w-full items-center justify-center gap-2 overflow-hidden rounded-full bg-[#5b3cc4] text-sm font-bold text-white disabled:opacity-60">{busy && <span aria-hidden="true" className="checkout-payment-fill absolute inset-0 rounded-full"/>}<span role={busy ? "status" : undefined} className="relative z-10 inline-flex items-center justify-center gap-2">{busy ? <><LoaderCircle className="animate-spin" size={17}/> Processando pagamento</> : <>Pagar {formatPrice(total / 100)} <LockKeyhole size={15}/></>}</span></button></form>
         </>}
         {step === "done" && result && <>
           <StepHeading number="03" title={`Pedido #${result.order_number}`} description={result.payment_status === "paid" || liveStatus === "paid" ? "Pagamento confirmado. Obrigado pela compra!" : "Aguardando confirmação do Mercado Pago."}/>
@@ -352,7 +386,7 @@ export function CheckoutFlow() {
   </div>;
 }
 
-function change(set: (value: (previous: Customer) => Customer) => void, _customer: Customer, key: keyof Customer) { return (event: React.ChangeEvent<HTMLInputElement>) => set(previous => ({ ...previous, [key]: event.target.value })); }
+function change<T extends Customer | Address>(set: (value: (previous: T) => T) => void, _value: T, key: keyof T) { return (event: React.ChangeEvent<HTMLInputElement>) => set(previous => ({ ...previous, [key]: event.target.value })); }
 function maskPhone(value: string) {
   const digits = value.replace(/\D/g, "").slice(0, 11);
   if (digits.length <= 2) return digits ? `(${digits}` : "";
