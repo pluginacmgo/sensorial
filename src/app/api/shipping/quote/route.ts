@@ -4,14 +4,14 @@ import { getTrustedItems, itemFingerprint, subtotalCents } from "@/lib/checkout/
 import { loadIntegrationSettings } from "@/lib/integrations/settings";
 import { getMelhorEnvioAccessToken } from "@/lib/integrations/melhor-envio";
 
-const schema = z.object({ items: z.array(z.object({ slug: z.string(), quantity: z.number().int(), color: z.string().max(80).optional() })).min(1).max(50), cep: z.string().regex(/^[\d .-]{8,10}$/) });
+const schema = z.object({ items: z.array(z.object({ slug: z.string(), quantity: z.number().int(), color: z.string().max(80).optional() })).min(1).max(50), cep: z.string().regex(/^\d{8}$/) });
 
 export async function POST(request: Request) {
   let raw: unknown;
   try { raw = await request.json(); } catch { return NextResponse.json({ error: "Dados inválidos." }, { status: 400 }); }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) return NextResponse.json({ error: "Informe os produtos e um CEP válido." }, { status: 400 });
-  const cep = parsed.data.cep.replace(/\D/g, "");
+  const cep = parsed.data.cep;
   try {
     const [{ settings, secrets, supabase }, items] = await Promise.all([loadIntegrationSettings(), getTrustedItems(parsed.data.items)]);
     if (!settings.shipping_enabled || !secrets.melhor_access_token || !settings.shipping_origin_cep || !settings.store_support_email) return NextResponse.json({ error: "O frete ainda não está configurado pela loja." }, { status: 503 });

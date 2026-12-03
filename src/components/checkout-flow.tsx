@@ -220,8 +220,20 @@ export function CheckoutFlow() {
 
   async function requestQuotes(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
+    const destinationCep = customer.cep.replace(/\D/g, "");
     try {
-      const response = await fetch("/api/shipping/quote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: cartItems, cep: customer.cep }) });
+      if (destinationCep.length !== 8) throw new Error("Informe um CEP de destino com 8 dígitos.");
+      try {
+        const lookupResponse = await fetch(`https://viacep.com.br/ws/${destinationCep}/json/`, { cache: "no-store" });
+        if (lookupResponse.ok) {
+          const address = await lookupResponse.json() as { erro?: boolean };
+          if (address.erro) throw new Error("CEP de destino não encontrado. Confira o CEP para cotar o frete.");
+        }
+      } catch (caught) {
+        if (caught instanceof Error && caught.message.startsWith("CEP de destino não encontrado")) throw caught;
+        // Se o serviço de consulta estiver indisponível, o Melhor Envio ainda valida o CEP.
+      }
+      const response = await fetch("/api/shipping/quote", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: cartItems, cep: destinationCep }) });
       const data = await response.json(); if (!response.ok) throw new Error(data.error || "Não foi possível calcular o frete.");
       setQuotes(data.quotes); setQuoteId(data.quotes[0]?.id ?? ""); setSubtotal(data.subtotal_cents); setStep("payment");
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Falha ao calcular o frete."); }

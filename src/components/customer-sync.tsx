@@ -10,13 +10,27 @@ export function CustomerSync() {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY) return;
     const supabase = createClient();
     let activeUser: string | null = null;
+    let loadedUser: string | null = null;
     let ready = false;
     let saveTimer: number | undefined;
     let requestSequence = 0;
     async function syncUser(userId?: string) {
+      const nextUser = userId ?? null;
       const sequence = ++requestSequence;
-      activeUser = userId ?? null; ready = false;
-      if (!userId) { useCustomerPreferences.getState().setFavorites([]); return; }
+      activeUser = nextUser; ready = false;
+      if (nextUser && loadedUser === nextUser) { ready = true; return; }
+      window.clearTimeout(saveTimer);
+      if (!nextUser) {
+        if (loadedUser) useCartStore.getState().clear();
+        loadedUser = null;
+        useCustomerPreferences.getState().setFavorites([]);
+        return;
+      }
+      if (loadedUser && loadedUser !== nextUser) {
+        useCartStore.getState().clear();
+        useCustomerPreferences.getState().setFavorites([]);
+        loadedUser = null;
+      }
       try {
         const response = await fetch("/api/customer/preferences", { cache: "no-store" });
         if (!response.ok) return;
@@ -31,6 +45,7 @@ export function CustomerSync() {
           merged.set(key, previous ? { ...previous, quantity: Math.min(99, previous.quantity + item.quantity) } : item);
         }
         if (merged.size) useCartStore.getState().replace([...merged.values()]);
+        loadedUser = nextUser;
       } catch { /* compras seguem disponíveis mesmo sem rede */ }
       finally { if (sequence === requestSequence) { ready = true; queueSave(); } }
     }
@@ -38,6 +53,7 @@ export function CustomerSync() {
       if (!activeUser || !ready) return;
       window.clearTimeout(saveTimer);
       saveTimer = window.setTimeout(() => {
+        if (!activeUser || !ready) return;
         const items = useCartStore.getState().items;
         const favorites = useCustomerPreferences.getState().favorites;
         void fetch("/api/customer/preferences", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ favorite_slugs: favorites, cart_items: items.map(item => ({ slug: item.product.id, quantity: item.quantity, color: item.color })) }) });
