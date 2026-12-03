@@ -12,7 +12,7 @@ const schema = z.object({
   cpf: z.string().regex(/^[\d.\-/ ]{11,18}$/), phone: z.string().trim().max(30).optional(),
   card_token: z.string().max(500).optional(), payment_method_id: z.string().regex(/^[a-z0-9_-]{1,60}$/i).optional(), installments: z.number().int().min(1).max(12).optional(),
   address: addressSchema, billing_address: addressSchema.optional(),
-  device_id: z.string().max(200).optional(), saved_card: z.boolean().optional(),
+  device_id: z.string().trim().min(1).max(1024).optional(), saved_card: z.boolean().optional(),
 });
 
 function decimal(cents: number) { return (cents / 100).toFixed(2); }
