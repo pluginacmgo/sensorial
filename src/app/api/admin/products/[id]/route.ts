@@ -20,11 +20,19 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   const { stock_quantity, material_name, filament_grams, print_minutes, weight_grams, package_height_cm, package_width_cm, package_length_cm, ...product } = parsed.data;
   const { error } = await context.supabase.from("products").update(product).eq("id", id);
   if (error) {
+    if (error.code === "42703" || error.code === "PGRST204" || error.code === "42P01") {
+      return NextResponse.json({ error: "O catálogo do Supabase está desatualizado. Aplique as migrations 001, 002 e 202612020003_checkout_integrations.sql no SQL Editor e tente novamente." }, { status: 503 });
+    }
     const status = error.code === "23505" ? 409 : error.code === "23503" ? 400 : 500;
     return NextResponse.json({ error: status === 409 ? "SKU ou slug já cadastrado." : status === 400 ? "A categoria selecionada não existe." : "Não foi possível atualizar o produto." }, { status });
   }
   const { error: specsError } = await context.supabase.from("product_specs").upsert({ product_id: id, stock_quantity, material_name, filament_grams, print_minutes, weight_grams, package_height_cm, package_width_cm, package_length_cm });
-  if (specsError) return NextResponse.json({ error: "O produto foi atualizado, mas não foi possível salvar estoque e ficha técnica." }, { status: 500 });
+  if (specsError) {
+    if (specsError.code === "42703" || specsError.code === "PGRST204" || specsError.code === "42P01") {
+      return NextResponse.json({ error: "A ficha técnica do catálogo não foi criada no Supabase. Aplique as migrations 001, 002 e 202612020003_checkout_integrations.sql no SQL Editor." }, { status: 503 });
+    }
+    return NextResponse.json({ error: "O produto foi atualizado, mas não foi possível salvar estoque e ficha técnica." }, { status: 500 });
+  }
   revalidateTag("storefront-products", "max");
   return NextResponse.json({ ok: true });
 }

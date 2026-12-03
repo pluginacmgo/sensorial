@@ -38,6 +38,7 @@ do $$ declare c record; begin
       and pg_get_constraintdef(oid) ilike '%total_cents = subtotal_cents + shipping_cents%'
   loop execute format('alter table public.orders drop constraint %I', c.conname); end loop;
 end $$;
+alter table public.orders drop constraint if exists orders_total_matches_checkout;
 alter table public.orders add constraint orders_total_matches_checkout
   check (total_cents = subtotal_cents + shipping_cents - pix_discount_cents);
 
