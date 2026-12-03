@@ -80,7 +80,11 @@ export async function POST(request: Request) {
     }
     const supabaseClient = supabase;
     const fingerprint = itemFingerprint(items, cep);
-    const rows = rates.filter((rate): rate is Record<string, unknown> => Boolean(rate && typeof rate === "object" && rate.error !== true && rate.has_error !== true && (rate.custom_price !== undefined || rate.price !== undefined) && rate.id !== undefined))
+    const rows = rates.filter((value): value is Record<string, unknown> => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+      const rate = value as Record<string, unknown>;
+      return rate.error !== true && rate.has_error !== true && (rate.custom_price !== undefined || rate.price !== undefined) && rate.id !== undefined;
+    })
       .map(rate => {
         const rawRange = rate.custom_delivery_range ?? rate.delivery_range;
         const range = rawRange && typeof rawRange === "object" ? rawRange as { min?: number } : null;
