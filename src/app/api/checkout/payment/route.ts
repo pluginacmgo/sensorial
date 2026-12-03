@@ -128,21 +128,30 @@ export async function POST(request: Request) {
           field: typeof item.field === "string" ? item.field.slice(0, 100) : typeof data?.path === "string" ? data.path.slice(0, 100) : undefined,
         };
       }).filter(Boolean);
-      console.error("[checkout.payment] Mercado Pago recusou a order", {
-        status: mpResponse.status,
+      const providerMessage = typeof failure.message === "string"
+        ? failure.message.replaceAll(values.email, "[email]").replaceAll(cpf, "[documento]").replaceAll(phoneDigits, "[telefone]").slice(0, 180)
+        : undefined;
+      const diagnostic = {
+        provider: "mercado_pago",
+        environment: settings.environment,
+        http_status: mpResponse.status,
         error: typeof failure.error === "string" ? failure.error.slice(0, 100) : undefined,
-        message: typeof failure.message === "string" ? failure.message.replaceAll(values.email, "[email]").replaceAll(cpf, "[documento]").replaceAll(phoneDigits, "[telefone]").slice(0, 180) : undefined,
+        message: providerMessage,
         causes,
-        requestId: mpResponse.headers.get("x-request-id") ?? undefined,
-      });
+        request_id: mpResponse.headers.get("x-request-id") ?? undefined,
+      };
+      console.error(JSON.stringify({ event: "checkout.payment.provider_rejected", ...diagnostic }));
       const policyBlocked = mpResponse.status === 403 && (
         failure.error === "PA_UNAUTHORIZED_RESULT_FROM_POLICIES" ||
         (typeof failure.message === "string" && /at least one policy returned unauthorized/i.test(failure.message))
       );
       await supabase.from("orders").update({ payment_status: "failed" }).eq("id", order.id);
       await supabase.rpc("release_order_stock", { p_order_id: order.id });
-      if (policyBlocked) return NextResponse.json({ error: "O pagamento está temporariamente indisponível nesta loja. Tente novamente mais tarde." }, { status: 503 });
-      return NextResponse.json({ error: "O Mercado Pago não aceitou iniciar o pagamento. Confira os dados ou tente novamente." }, { status: 502 });
+      const errorMessage = policyBlocked
+        ? "O pagamento está temporariamente indisponível nesta loja. Tente novamente mais tarde."
+        : "O Mercado Pago não aceitou iniciar o pagamento. Confira os dados ou tente novamente.";
+      const statusCode = policyBlocked ? 503 : 502;
+      return NextResponse.json({ error: errorMessage, ...(settings.environment === "test" ? { diagnostic } : {}) }, { status: statusCode });
     }
     const status = paymentStatus(mpData.status);
     await supabase.from("orders").update({ payment_provider_order_id: mpData.id, payment_status: status }).eq("id", order.id);
