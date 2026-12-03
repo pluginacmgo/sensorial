@@ -26,7 +26,22 @@ export async function POST(request: Request) {
       }),
     });
     const data: unknown = await quoteResponse.json().catch(() => null);
-    if (!quoteResponse.ok || !Array.isArray(data)) return NextResponse.json({ error: "Não foi possível cotar o frete para este CEP. Confira o endereço ou tente novamente." }, { status: 502 });
+    if (!quoteResponse.ok) {
+      const error = quoteResponse.status === 401
+        ? "O Melhor Envio recusou o token. Confira se o token e o ambiente (Sandbox/Produção) correspondem."
+        : quoteResponse.status === 403
+          ? "O token do Melhor Envio não tem a permissão shipping-calculate. Reconecte a conta e autorize essa permissão."
+          : quoteResponse.status === 422
+            ? "O Melhor Envio recusou os dados da cotação. Confira os CEPs, o peso e as dimensões cadastradas nos produtos."
+            : quoteResponse.status === 429
+              ? "O Melhor Envio limitou temporariamente as cotações. Aguarde um pouco e tente novamente."
+              : "O Melhor Envio está temporariamente indisponível para cotação.";
+      return NextResponse.json({ error }, { status: 502 });
+    }
+    if (!Array.isArray(data)) {
+      console.error("[shipping.quote] Resposta inesperada do Melhor Envio", { status: quoteResponse.status, contentType: quoteResponse.headers.get("content-type") });
+      return NextResponse.json({ error: "O Melhor Envio respondeu em um formato inesperado. Tente novamente mais tarde." }, { status: 502 });
+    }
     const supabaseClient = supabase;
     const fingerprint = itemFingerprint(items, cep);
     const rows = data.filter((rate): rate is Record<string, unknown> => Boolean(rate && typeof rate === "object" && rate.error !== true && rate.price !== undefined && rate.id !== undefined))
