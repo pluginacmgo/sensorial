@@ -31,6 +31,41 @@ function validCpf(value: string) {
   const digit = (length: number) => { let sum = 0; for (let i = 0; i < length; i++) sum += Number(value[i]) * (length + 1 - i); const rest = (sum * 10) % 11; return rest === 10 ? 0 : rest; };
   return digit(9) === Number(value[9]) && digit(10) === Number(value[10]);
 }
+function providerText(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return undefined;
+}
+function redactProviderText(value: string, privateValues: string[]) {
+  let safe = value;
+  for (const privateValue of [...privateValues].filter(value => value.length >= 4).sort((a, b) => b.length - a.length)) safe = safe.replaceAll(privateValue, "[redacted]");
+  return safe.replace(/\b\d{5}-\d{3}\b|\b\d{8}\b/g, "[CEP]").slice(0, 180);
+}
+function summarizeProviderIssues(value: unknown, redact: (text: string) => string, path = "", depth = 0, result: Array<{ code?: string; field?: string; message?: string }> = []) {
+  if (result.length >= 8 || depth > 4 || value == null) return result;
+  if (Array.isArray(value)) {
+    for (const [index, item] of value.entries()) summarizeProviderIssues(item, redact, path ? `${path}[${index}]` : `[${index}]`, depth + 1, result);
+    return result;
+  }
+  if (typeof value === "string") {
+    if (path) result.push({ field: redact(path), message: redact(value) });
+    return result;
+  }
+  if (typeof value !== "object") return result;
+  const record = value as Record<string, unknown>;
+  const data = record.data && typeof record.data === "object" && !Array.isArray(record.data) ? record.data as Record<string, unknown> : null;
+  const code = providerText(record.code) ?? providerText(record.error_code) ?? providerText(record.type);
+  const field = providerText(record.field) ?? providerText(record.path) ?? providerText(record.property) ?? providerText(data?.path) ?? (path || undefined);
+  const message = providerText(record.message) ?? providerText(record.description) ?? providerText(record.detail) ?? providerText(record.reason);
+  if (code || field || message) result.push({ code: code ? redact(code) : undefined, field: field ? redact(field) : undefined, message: message ? redact(message) : undefined });
+  for (const key of ["errors", "causes", "cause", "details", "violations"]) {
+    if (record[key] !== undefined) summarizeProviderIssues(record[key], redact, key, depth + 1, result);
+  }
+  if (!code && !field && !message) {
+    for (const [key, item] of Object.entries(record)) summarizeProviderIssues(item, redact, path ? `${path}.${key}` : key, depth + 1, result);
+  }
+  return result;
+}
 
 export async function POST(request: Request) {
   let raw: unknown;
@@ -117,33 +152,30 @@ export async function POST(request: Request) {
     }
     const mpData = await mpResponse.json().catch(() => null);
     if (!mpResponse.ok || !mpData?.id) {
-      const failure = mpData && typeof mpData === "object" ? mpData as { error?: unknown; message?: unknown; cause?: unknown; causes?: unknown } : {};
-      const rawCauses = Array.isArray(failure.cause) ? failure.cause : Array.isArray(failure.causes) ? failure.causes : [];
-      const causes = rawCauses.slice(0, 5).map(cause => {
-        if (!cause || typeof cause !== "object") return null;
-        const item = cause as Record<string, unknown>;
-        const data = item.data && typeof item.data === "object" && !Array.isArray(item.data) ? item.data as Record<string, unknown> : null;
-        return {
-          code: typeof item.code === "string" || typeof item.code === "number" ? String(item.code).slice(0, 80) : undefined,
-          field: typeof item.field === "string" ? item.field.slice(0, 100) : typeof data?.path === "string" ? data.path.slice(0, 100) : undefined,
-        };
-      }).filter(Boolean);
-      const providerMessage = typeof failure.message === "string"
-        ? failure.message.replaceAll(values.email, "[email]").replaceAll(cpf, "[documento]").replaceAll(phoneDigits, "[telefone]").slice(0, 180)
-        : undefined;
+      const failure = mpData && typeof mpData === "object" && !Array.isArray(mpData) ? mpData as Record<string, unknown> : {};
+      const privateValues = [values.email, cpf, phoneDigits, values.name, values.phone, values.address.postal_code, values.address.street, values.address.number, values.address.neighborhood, values.address.city, billingAddress.postal_code, billingAddress.street, billingAddress.number, billingAddress.neighborhood, billingAddress.city].filter((value): value is string => typeof value === "string");
+      const redact = (text: string) => redactProviderText(text, privateValues);
+      const issues = summarizeProviderIssues(failure, redact);
+      if (!issues.length && Array.isArray(mpData)) summarizeProviderIssues(mpData, redact, "errors", 0, issues);
+      const nestedError = failure.error && typeof failure.error === "object" && !Array.isArray(failure.error) ? failure.error as Record<string, unknown> : null;
+      const providerError = providerText(failure.error) ?? providerText(failure.code) ?? providerText(nestedError?.code) ?? issues.find(issue => issue.code)?.code;
+      const rawProviderMessage = providerText(failure.message) ?? providerText(failure.error_description) ?? issues.find(issue => issue.message)?.message;
+      const providerMessage = rawProviderMessage ? redact(rawProviderMessage) : undefined;
       const diagnostic = {
         provider: "mercado_pago",
         environment: settings.environment,
         http_status: mpResponse.status,
-        error: typeof failure.error === "string" ? failure.error.slice(0, 100) : undefined,
+        error: providerError ? redact(providerError) : undefined,
         message: providerMessage,
-        causes,
+        causes: issues,
+        response_shape: mpData === null ? "unparseable_or_empty" : Array.isArray(mpData) ? "array" : typeof mpData,
+        response_keys: Array.isArray(mpData) ? ["array"] : Object.keys(failure).slice(0, 12),
         request_id: mpResponse.headers.get("x-request-id") ?? undefined,
       };
       console.error(JSON.stringify({ event: "checkout.payment.provider_rejected", ...diagnostic }));
       const policyBlocked = mpResponse.status === 403 && (
-        failure.error === "PA_UNAUTHORIZED_RESULT_FROM_POLICIES" ||
-        (typeof failure.message === "string" && /at least one policy returned unauthorized/i.test(failure.message))
+        providerError === "PA_UNAUTHORIZED_RESULT_FROM_POLICIES" ||
+        (providerMessage !== undefined && /at least one policy returned unauthorized/i.test(providerMessage))
       );
       await supabase.from("orders").update({ payment_status: "failed" }).eq("id", order.id);
       await supabase.rpc("release_order_stock", { p_order_id: order.id });
